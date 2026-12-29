@@ -6,8 +6,9 @@ import { ChatGroq } from '@langchain/groq';
 import config from "../config/config.js";
 
 export const geminiModel = new ChatGoogle({
-    model: "gemini-flash-latest",
-    apiKey: config.GOOGLE_API_KEY,
+    model: config.FLASH_MODEL,
+    maxRetries: 0,
+    apiKey: config.GOOGLE_API_KEY || "not-configured",
 });
 
 export const mistralModel = new ChatMistralAI({
@@ -17,19 +18,19 @@ export const mistralModel = new ChatMistralAI({
 
 export const cohereModel = new ChatCohere({
     model: 'command-a-03-2025',
-    apiKey: config.COHERE_API_KEY,
+    apiKey: config.COHERE_API_KEY || "not-configured",
 });
 
 export const groqModel = new ChatGroq({
     model: "openai/gpt-oss-120b",
-    apiKey: config.GROQ_API_KEY,
+    apiKey: config.GROQ_API_KEY || "not-configured",
 });
 
 export const llamaModel = groqModel;
 
 export const deepseekModel = new ChatOpenAI({
     modelName: "deepseek/deepseek-chat",
-    apiKey: config.OPENROUTER_API_KEY,
+    apiKey: config.OPENROUTER_API_KEY || "not-configured",
     configuration: {
         baseURL: "https://openrouter.ai/api/v1",
     },
@@ -37,7 +38,7 @@ export const deepseekModel = new ChatOpenAI({
 
 export const claudeModel = new ChatOpenAI({
     modelName: "anthropic/claude-3.5-haiku",
-    apiKey: config.OPENROUTER_API_KEY,
+    apiKey: config.OPENROUTER_API_KEY || "not-configured",
     configuration: {
         baseURL: "https://openrouter.ai/api/v1",
     },
@@ -45,7 +46,7 @@ export const claudeModel = new ChatOpenAI({
 
 export const gptModel = new ChatOpenAI({
     modelName: "openai/gpt-4o-mini",
-    apiKey: config.OPENROUTER_API_KEY,
+    apiKey: config.OPENROUTER_API_KEY || "not-configured",
     configuration: {
         baseURL: "https://openrouter.ai/api/v1",
     },

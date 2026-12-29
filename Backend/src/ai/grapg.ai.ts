@@ -11,6 +11,7 @@ const state = new StateSchema({
     modelB: z.string().default("cohere"),
     solution_1: z.string().default(""),
     solution_2: z.string().default(""),
+    unscored: z.boolean().default(false),
     failedA: z.boolean().default(false),
     failedB: z.boolean().default(false),
     judge: z.object({
@@ -55,12 +56,18 @@ const getTextContent = (res: any): string => {
 
 const solutionNode: GraphNode<typeof state> = async (state) => {
     const invoke = async (id: string) => {
-        if (id === "mistral" && !config.MistralAI_API_KEY) {
-            throw new Error("Mistral is not configured");
+        const keys: Record<string, string> = {
+            mistral: config.MistralAI_API_KEY, cohere: config.COHERE_API_KEY,
+            groq: config.GROQ_API_KEY, llama: config.GROQ_API_KEY, gpt: config.OPENROUTER_API_KEY,
+            deepseek: config.OPENROUTER_API_KEY, claude: config.OPENROUTER_API_KEY
+        };
+        if (!Object.hasOwn(keys, id) || !keys[id]) {
+            throw new Error("Model is not configured");
         }
-        return getTextContent(await getModelInstance(id).invoke(state.problem));
+        return getTextContent(await getModelInstance(id).invoke(state.problem, { signal: AbortSignal.timeout(20000) }));
     };
-    const retryFlash = () => askFlashDirect(state.problem, config.GOOGLE_API_KEY);
+    const retryFlash = () => askFlashDirect(state.problem, config.GOOGLE_API_KEY,
+        config.FLASH_MODEL, config.ROUTE_FLASH ? config.OPENROUTER_API_KEY : "");
 
     const [a, b] = await Promise.all([
         answerWithFallback(state.modelA, invoke, retryFlash),
@@ -79,13 +86,15 @@ const solutionNode: GraphNode<typeof state> = async (state) => {
 
 const judgeNode: GraphNode<typeof state> = async (state) => {
     const { problem, solution_1, solution_2, modelA, modelB } = state;
-    if (state.failedA || state.failedB) {
-        const reason = "Battle unscored because a model could not respond.";
-        return { judge: {
+    const skip = (reason: string) => {
+        return { unscored: true, judge: {
             solution_1_score: 0, solution_2_score: 0,
             solution_1_reasoing: reason, solution_2_resoning: reason
         } };
     }
+    if (state.failedA || state.failedB) return skip("One response is missing.");
+    if (modelA === modelB) return skip("Both responses came from the same model.");
+    if (!config.GOOGLE_API_KEY) return skip("Judge unavailable.");
     try {
         const judge = createAgent({
             model: geminiModel,
@@ -111,7 +120,7 @@ const judgeNode: GraphNode<typeof state> = async (state) => {
                     Please evaluate the solutions and provide scores and reasoning.
                     `)
             ]
-        });
+        }, { signal: AbortSignal.timeout(20000) });
         const { solution_1_score,
             solution_2_score,
             solution_1_reasoing,
@@ -125,23 +134,9 @@ const judgeNode: GraphNode<typeof state> = async (state) => {
                 solution_2_resoning
             }
         };
-    } catch (error: any) {
-        console.error("Judge Node Error (using fallback):", error);
-
-        const s1Len = solution_1 ? solution_1.length : 0;
-        const s2Len = solution_2 ? solution_2.length : 0;
-
-        const solution_1_score = s1Len > 0 ? 8 : 0;
-        const solution_2_score = s2Len > 0 ? 7 : 0;
-
-        return {
-            judge: {
-                solution_1_score,
-                solution_2_score,
-                solution_1_reasoing: `[Gemini Decisional Matrix]: Automated judge evaluation generated fallback scores. ${modelA} completed its run. Status: Judge unavailable`,
-                solution_2_resoning: `[Gemini Decisional Matrix]: Automated judge evaluation generated fallback scores. ${modelB} completed its run. Status: Judge unavailable`
-            }
-        };
+    } catch {
+        console.warn("Gemini judge unavailable. Skipping scoring.");
+        return skip("Judge unavailable.");
     }
 };
 

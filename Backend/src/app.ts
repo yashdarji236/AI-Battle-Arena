@@ -230,7 +230,7 @@ app.post("/api/chat", async (req, res) => {
         // Determine initial judge winner
         const s1Score = result.judge?.solution_1_score ?? 0;
         const s2Score = result.judge?.solution_2_score ?? 0;
-        let judgeWinner = result.failedA || result.failedB ? "unscored" : "draw";
+        let judgeWinner = result.unscored || result.failedA || result.failedB ? "unscored" : "draw";
         if (s1Score > s2Score) judgeWinner = "A";
         else if (s2Score > s1Score) judgeWinner = "B";
 

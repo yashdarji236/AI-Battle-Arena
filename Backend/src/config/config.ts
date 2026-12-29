@@ -9,7 +9,9 @@ dotenv.config({ path: path.resolve(__dirname, '../../.env') });
 dotenv.config();
 
 const config = {
-    GOOGLE_API_KEY: process.env.GOOGLE_API_KEY || '',
+    GOOGLE_API_KEY: process.env.GOOGLE_API_KEY?.trim() || process.env.GEMINI_API_KEY?.trim() || "",
+    FLASH_MODEL: process.env.GEMINI_FLASH_MODEL?.trim() || "gemini-flash-latest",
+    ROUTE_FLASH: process.env.ENABLE_OPENROUTER_FLASH === "true",
     MistralAI_API_KEY: process.env.MISTRAL_API_KEY || '',
     COHERE_API_KEY: process.env.COHERE_API_KEY || '',
     GROQ_API_KEY: process.env.GROQ_API_KEY || '',

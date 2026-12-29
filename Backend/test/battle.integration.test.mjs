@@ -1,0 +1,61 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { once } from 'node:events';
+import mongoose from 'mongoose';
+
+test('POST /api/chat through Express, graph, persistence and response', async t => {
+    Object.assign(process.env, { GOOGLE_API_KEY: '', GEMINI_API_KEY: ' test-only ',
+        MISTRAL_API_KEY: 'test', COHERE_API_KEY: 'test', ENABLE_OPENROUTER_FLASH: 'false', GEMINI_FLASH_MODEL: 'gemini-flash-latest' });
+    const { default: app } = await import('../src/app.ts');
+    const { ChatModel } = await import('../src/db/chat.schema.ts');
+    const { mistralModel, cohereModel, geminiModel } = await import('../src/ai/models.ai.ts');
+    t.mock.method(mongoose, 'connect', async () => mongoose);
+    t.mock.method(ChatModel, 'findOne', async () => null);
+    const create = t.mock.method(ChatModel, 'create', async doc => doc);
+    t.mock.method(geminiModel, "bindTools", () => { throw new Error("judge offline"); });
+    t.mock.method(mistralModel, 'invoke', async () => { throw new Error('402'); });
+    const working = t.mock.method(cohereModel, 'invoke', async () => ({ content: 'original' }));
+    const server = app.listen(0, '127.0.0.1');
+    t.after(() => server.close());
+    await once(server, 'listening');
+    const request = globalThis.fetch;
+    let status = 200;
+    const flash = t.mock.method(globalThis, 'fetch', async (url, options) => {
+        if (typeof url !== 'string' || !url.endsWith('flash-latest:generateContent')) throw new Error('judge offline');
+        assert.equal(options.headers['x-goog-api-key'], 'test-only');
+        assert.equal(JSON.parse(options.body).contents[0].parts[0].text, 'hello');
+        return Response.json({ candidates: [{ content: { parts: [{text: 'recovered'}] } }] }, { status });
+    });
+    const send = async modelB => {
+        const res = await request('http://127.0.0.1:' + server.address().port + '/api/chat', {
+            method: 'POST', headers: {'Content-Type':'application/json'},
+            body: JSON.stringify({ problem:'hello', modelA:'mistral', modelB, requestId:'req' })
+        });
+        assert.equal(res.status, 200);
+        const data = await res.json();
+        const saved = create.mock.calls.at(-1).arguments[0].messages[1];
+        assert.equal(saved.modelA, data.modelA);
+        assert.equal(saved.solution_1, data.solution_1);
+        assert.equal(saved.requestId, 'req');
+        return data;
+    };
+    const mixed = await send("cohere");
+    assert.equal(mixed.modelA, "gemini");
+    assert.equal(mixed.solution_1, "recovered");
+    assert.equal(mixed.solution_2, "original");
+    assert.equal(mixed.judgeWinner, "unscored");
+    flash.mock.resetCalls();
+    working.mock.resetCalls();
+    const pair = await send('gemini');
+    assert.equal(pair.solution_1, 'recovered');
+    assert.equal(pair.solution_2, 'recovered');
+    assert.equal(pair.judgeWinner, 'unscored');
+    assert.equal(flash.mock.callCount(), 2);
+    status = 403;
+    const partial = await send('cohere');
+    assert.equal(partial.failedA, true);
+    assert.match(partial.solution_1, /access/);
+    assert.equal(partial.solution_2, 'original');
+    assert.equal(partial.judgeWinner, 'unscored');
+    assert.equal(working.mock.callCount(), 1);
+});

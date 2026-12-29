@@ -5,6 +5,7 @@
   "main": "index.js",
   "type": "module",
   "scripts": {
+    "check:flash": "node --import tsx check-flash.ts",
     "dev": "tsx watch server.ts",
     "start": "tsx server.ts"
   },
@@ -12,6 +13,9 @@
   "author": "",
   "license": "ISC",
   "devDependencies": {
+    "@types/cors": "^2.8.19",
+    "@types/express": "^5.0.6",
+    "@types/node": "^22.20.8",
     "tsx": "^4.23.5",
     "typescript": "^6.0.3"
   },

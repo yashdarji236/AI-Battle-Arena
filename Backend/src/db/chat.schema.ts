@@ -59,4 +59,4 @@ const ChatSchema = new Schema(
   { timestamps: true }
 );
 
-export const ChatModel = mongoose.models.BattleChat || mongoose.model<IChat>('BattleChat', ChatSchema);
+export const ChatModel = (mongoose.models.BattleChat as mongoose.Model<IChat> | undefined) || mongoose.model<IChat>('BattleChat', ChatSchema);

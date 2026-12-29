@@ -803,7 +803,7 @@ export default function Arena({ onBackToHome }) {
       const s2Score = data.judge?.solution_2_score ?? 0;
       const selectedModelA = data.modelA || modelA;
       const selectedModelB = data.modelB || modelB;
-      const initialJudgeWinner = s1Score > s2Score ? 'A' : s2Score > s1Score ? 'B' : 'draw';
+      const initialJudgeWinner = data.judgeWinner === 'unscored' ? 'unscored' : s1Score > s2Score ? 'A' : s2Score > s1Score ? 'B' : 'draw';
 
       const assistantMsg = {
         role: 'assistant',
@@ -826,6 +826,7 @@ export default function Arena({ onBackToHome }) {
         : chat));
 
       try {
+        if (initialJudgeWinner === 'unscored') return;
         if (initialJudgeWinner === 'B') recordBattleResult(selectedModelB, selectedModelA);
         else recordBattleResult(selectedModelA, selectedModelB, initialJudgeWinner === 'draw');
       } catch (error) {
@@ -1189,6 +1190,7 @@ export default function Arena({ onBackToHome }) {
                   );
                 } else {
                   // Combat Response layout: Side-by-side Models Solutions + Judge Panel below
+                  const unscored = msg.judgeWinner === 'unscored';
                   const verdict = getWinnerInfo(msg.judge.solution_1_score, msg.judge.solution_2_score, msg.modelA || 'mistral', msg.modelB || 'cohere');
 
                   const isAHovered = hoveredVerdict?.index === index && (hoveredVerdict?.type === 'A' || hoveredVerdict?.type === 'both_good');
@@ -1244,7 +1246,7 @@ export default function Arena({ onBackToHome }) {
                                 </button>
 
                                 <span className="ml-1 px-1.5 py-0.5 font-mono text-[9px] rounded border border-border-subtle bg-white/5 text-text-muted font-bold">
-                                  SCORE: {msg.judge.solution_1_score}/10
+                                  {unscored ? 'Unscored' : `SCORE: ${msg.judge.solution_1_score}/10`}
                                 </span>
                               </div>
                             </div>
@@ -1293,7 +1295,7 @@ export default function Arena({ onBackToHome }) {
                                 </button>
 
                                 <span className="ml-1 px-1.5 py-0.5 font-mono text-[9px] rounded border border-border-subtle bg-white/5 text-text-muted font-bold">
-                                  SCORE: {msg.judge.solution_2_score}/10
+                                  {unscored ? 'Unscored' : `SCORE: ${msg.judge.solution_2_score}/10`}
                                 </span>
                               </div>
                             </div>
@@ -1349,7 +1351,9 @@ export default function Arena({ onBackToHome }) {
 
                       </div>
 
-                      {/* --- JUDGE DECISION OVERVIEW (Buttons style from reference) --- */}
+                      {unscored ? (
+                        <p className="text-center text-sm text-text-muted">{msg.judge.solution_1_reasoing}</p>
+                      ) : <>
                       <div className="flex flex-wrap items-center justify-center gap-3 py-2">
                         {/* Option 1: Assistant A is better */}
                         <button
@@ -1524,7 +1528,7 @@ export default function Arena({ onBackToHome }) {
                         </div>
 
                       </div>
-
+                      </>}
                     </div>
                   );
                 }

@@ -64,9 +64,49 @@ test('direct Flash receives the original question only for the failed side', asy
     assert.equal(fetch.mock.callCount(), 1);
 });
 
-test('an empty SDK reply triggers one direct request and handles exhausted quota', async t => {
-    const fetch = t.mock.method(globalThis, 'fetch', async () => new Response('', { status: 429 }));
+test('long quota waits do not cause immediate retries', async t => {
+    const fetch = t.mock.method(globalThis, 'fetch', async () => new Response('', { status: 429, headers: { 'Retry-After': '60' } }));
     const result = await answerWithFallback('gemini', async () => '', () => askFlashDirect('Hi', 'test'));
     assert.equal(result.failed, true);
+    assert.equal(fetch.mock.callCount(), 1);
+});
+
+test('model alias missing uses a pinned Flash version', async t => {
+    const fetch = t.mock.method(globalThis, 'fetch', async url => url.includes('latest')
+        ? Response.json({}, {status: 404})
+        : Response.json({candidates:[{content:{parts:[{text:'ok'}]}}]}));
+    assert.equal(await askFlashDirect('Hi', 'test'), 'ok');
+    assert.match(fetch.mock.calls[1].arguments[0], /gemini-3.5-flash/);
+});
+
+test('temporary outage recovers after backoff', async t => {
+    let calls = 0;
+    t.mock.method(globalThis, 'fetch', async () => ++calls === 1
+        ? Response.json({}, {status:503})
+        : Response.json({candidates:[{content:{parts:[{text:'recovered'}]}}]}));
+    assert.equal(await askFlashDirect('hello', 'test'), 'recovered');
+    assert.equal(calls, 2);
+});
+
+test('no key means no network call by default', async t => {
+    const fetch = t.mock.method(globalThis, 'fetch', async () => Response.json({}));
+    await assert.rejects(askFlashDirect('hello', ' '), /missing/);
+    assert.equal(fetch.mock.callCount(), 0);
+});
+
+test('explicit alternative Flash route uses its own key and original question', async t => {
+    const fetch = t.mock.method(globalThis, 'fetch', async (url, options) => {
+        if (!url.includes('openrouter.ai')) return Response.json({}, {status:403});
+        assert.equal(options.headers.Authorization, 'Bearer secondary');
+        assert.equal(JSON.parse(options.body).messages[0].content, 'hello');
+        return Response.json({choices:[{message:{content:'backup answer'}}]});
+    });
+    assert.equal(await askFlashDirect('hello','primary',undefined,'secondary'), 'backup answer');
+    assert.equal(fetch.mock.callCount(), 2);
+});
+
+test('blocked content is never forwarded', async t => {
+    const fetch = t.mock.method(globalThis, 'fetch', async () => Response.json({promptFeedback:{blockReason:'SAFETY'}}));
+    await assert.rejects(askFlashDirect('hello','primary',undefined,'secondary'), /declined/);
     assert.equal(fetch.mock.callCount(), 1);
 });
