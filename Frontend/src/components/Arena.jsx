@@ -2,6 +2,8 @@ import React, { useState, useEffect, useRef } from 'react';
 import { recordBattleResult, overwriteBattleResult } from '../utils/modelStats';
 import { API_BASE_URL } from '../utils/config';
 
+import { requestBattle } from '../utils/requestBattle.mjs';
+
 // Custom syntax highlighter and markdown formatter for premium code styling
 const whitespaceRule = { type: 'text', regex: /^\s+/ };
 
@@ -555,6 +557,10 @@ export default function Arena({ onBackToHome }) {
     localStorage.setItem('nexus_arena_model_b', modelB);
   }, [modelB]);
 
+  const pendingBattle = useRef(null);
+  const replyRef = useRef(null);
+  useEffect(() => () => pendingBattle.current?.controller.abort(), []);
+
   const messagesEndRef = useRef(null);
   const textareaRef = useRef(null);
 
@@ -584,6 +590,10 @@ export default function Arena({ onBackToHome }) {
 
   // Scroll to bottom on new messages
   useEffect(() => {
+    if (replyRef.current) {
+      replyRef.current.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      return;
+    }
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [history, currentChatId, loading]);
 
@@ -702,15 +712,7 @@ export default function Arena({ onBackToHome }) {
       messages: []
     };
 
-    // Save new chat metadata to MongoDB
-    try {
-      fetch(`${API_BASE_URL}/api/chats`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ chatId: newId, title: "New AI Battle", messages: [] })
-      }).catch(err => console.warn('New chat DB sync note:', err));
-    } catch (_) { }
-
+    // The first battle persists the chat. A late empty upsert could erase its reply.
     setHistory(prev => [newChat, ...prev]);
     setCurrentChatId(newId);
     setInputText('');
@@ -724,6 +726,7 @@ export default function Arena({ onBackToHome }) {
 
   const handleDeleteChat = (id, e) => {
     e.stopPropagation();
+    if (pendingBattle.current?.chatId === id) pendingBattle.current.controller.abort();
     try {
       fetch(`${API_BASE_URL}/api/chats/${id}`, { method: 'DELETE' }).catch(() => { });
     } catch (_) { }
@@ -736,6 +739,7 @@ export default function Arena({ onBackToHome }) {
   };
 
   const handleClearAll = () => {
+    pendingBattle.current?.controller.abort();
     try {
       fetch(`${API_BASE_URL}/api/chats`, { method: 'DELETE' }).catch(() => { });
     } catch (_) { }
@@ -746,7 +750,7 @@ export default function Arena({ onBackToHome }) {
 
   const handleSubmit = async (textToSend) => {
     const prompt = (textToSend || inputText).trim();
-    if (!prompt || loading) return;
+    if (!prompt || loading || pendingBattle.current) return;
 
     setInputText('');
     let chatId = currentChatId;
@@ -773,6 +777,9 @@ export default function Arena({ onBackToHome }) {
       });
     });
 
+    const controller = new AbortController();
+    pendingBattle.current = { chatId, controller };
+
     // Trigger loader phases
     setLoading(true);
     setLoadingPhase('sending');
@@ -782,20 +789,10 @@ export default function Arena({ onBackToHome }) {
     const phaseTimer2 = setTimeout(() => setLoadingPhase('judging'), 4000);
 
     try {
-      const response = await fetch(`${API_BASE_URL}/api/chat`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({ problem: prompt, modelA, modelB, chatId }),
-      });
-
-      if (!response.ok) {
-        const errJson = await response.json().catch(() => ({}));
-        throw new Error(errJson.details || errJson.error || `HTTP ${response.status}: API request failed`);
-      }
-
-      const data = await response.json();
+      const data = await requestBattle(API_BASE_URL, {
+        problem: prompt, modelA, modelB, chatId
+      }, controller.signal);
+      if (controller.signal.aborted) return;
 
       // Clear timers and finalize
       clearTimeout(phaseTimer1);
@@ -806,17 +803,7 @@ export default function Arena({ onBackToHome }) {
       const s2Score = data.judge?.solution_2_score ?? 0;
       const selectedModelA = data.modelA || modelA;
       const selectedModelB = data.modelB || modelB;
-      let initialJudgeWinner = 'draw';
-
-      if (s1Score > s2Score) {
-        initialJudgeWinner = 'A';
-        recordBattleResult(selectedModelA, selectedModelB);
-      } else if (s2Score > s1Score) {
-        initialJudgeWinner = 'B';
-        recordBattleResult(selectedModelB, selectedModelA);
-      } else {
-        recordBattleResult(selectedModelA, selectedModelB, true);
-      }
+      const initialJudgeWinner = s1Score > s2Score ? 'A' : s2Score > s1Score ? 'B' : 'draw';
 
       const assistantMsg = {
         role: 'assistant',
@@ -834,20 +821,18 @@ export default function Arena({ onBackToHome }) {
         }
       };
 
-      setHistory(prev => {
-        const exists = prev.some(c => c.id === chatId);
-        if (!exists) {
-          return [{ id: chatId, title: chatTitle, messages: [userMsg, assistantMsg] }, ...prev];
-        }
-        return prev.map(c => {
-          if (c.id === chatId) {
-            return { ...c, messages: [...c.messages, assistantMsg] };
-          }
-          return c;
-        });
-      });
+      setHistory(prev => prev.map(chat => chat.id === chatId
+        ? { ...chat, messages: [...chat.messages, assistantMsg] }
+        : chat));
 
+      try {
+        if (initialJudgeWinner === 'B') recordBattleResult(selectedModelB, selectedModelA);
+        else recordBattleResult(selectedModelA, selectedModelB, initialJudgeWinner === 'draw');
+      } catch (error) {
+        console.warn('Could not update leaderboard:', error);
+      }
     } catch (error) {
+      if (controller.signal.aborted) return;
       console.error("Battle failed:", error);
       clearTimeout(phaseTimer1);
       clearTimeout(phaseTimer2);
@@ -858,19 +843,13 @@ export default function Arena({ onBackToHome }) {
         content: `Combat interrupted. System Error: ${error.message || 'Failed to contact models. Please verify the backend is running.'}`
       };
 
-      setHistory(prev => {
-        const exists = prev.some(c => c.id === chatId);
-        if (!exists) {
-          return [{ id: chatId, title: chatTitle, messages: [userMsg, errorMsg] }, ...prev];
-        }
-        return prev.map(c => {
-          if (c.id === chatId) {
-            return { ...c, messages: [...c.messages, errorMsg] };
-          }
-          return c;
-        });
-      });
+      setHistory(prev => prev.map(chat => chat.id === chatId
+        ? { ...chat, messages: [...chat.messages, errorMsg] }
+        : chat));
     } finally {
+      clearTimeout(phaseTimer1);
+      clearTimeout(phaseTimer2);
+      pendingBattle.current = null;
       setLoading(false);
       setLoadingPhase('idle');
     }
@@ -1220,7 +1199,8 @@ export default function Arena({ onBackToHome }) {
                   const activeSlide = mobileActiveSlides[index] || 'A';
 
                   return (
-                    <div key={index} className="space-y-6 relative z-10">
+                    <div key={index} className="space-y-6 relative z-10 scroll-mt-4"
+                      ref={index === activeChat.messages.length - 1 ? replyRef : null}>
 
                       {/* --- RESPONSIVE SOLUTIONS SLIDER CONTAINER --- */}
                       <div className="relative">

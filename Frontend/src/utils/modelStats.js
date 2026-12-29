@@ -142,8 +142,6 @@ let inMemoryStats = INITIAL_MODELS.map(m => ({ ...m }));
 if (typeof window !== 'undefined') {
   try {
     localStorage.removeItem('nexus_ai_battle_model_stats_v2');
-    localStorage.removeItem('nexus_arena_chat_ids');
-    localStorage.removeItem('nexus_arena_history');
   } catch (_) { }
 }
 

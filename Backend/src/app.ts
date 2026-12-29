@@ -79,6 +79,24 @@ app.get("/api/chats/:chatId", async (req, res) => {
     }
 });
 
+// Look up one completed battle if the original POST response was lost.
+app.get("/api/chats/:chatId/replies/:requestId", async (req, res) => {
+    res.set("Cache-Control", "no-store");
+    try {
+        await connectDB();
+        const { chatId, requestId } = req.params;
+        const chat = await ChatModel.findOne(
+            { chatId },
+            { messages: { $elemMatch: { role: "assistant", requestId } } }
+        );
+        const reply = chat?.messages?.[0];
+        if (!reply) return res.sendStatus(204);
+        res.json(reply);
+    } catch {
+        res.status(500).json({ error: "Failed to check battle status" });
+    }
+});
+
 // 3. Create or update chat in MongoDB
 app.post("/api/chats", async (req, res) => {
     try {
@@ -197,7 +215,7 @@ app.get("/api/stats", async (req, res) => {
 // 8. Battle API endpoint (Executes Graph & Saves prompt + solutions to MongoDB)
 app.post("/api/chat", async (req, res) => {
     try {
-        const { problem, modelA, modelB, chatId } = req.body;
+        const { problem, modelA, modelB, chatId, requestId } = req.body;
         if (!problem) {
             return res.status(400).json({ error: "Property 'problem' is required in request body" });
         }
@@ -229,6 +247,7 @@ app.post("/api/chat", async (req, res) => {
             const userMsg = { role: "user", content: problem, timestamp: new Date() };
             const assistantMsg = {
                 role: "assistant",
+                requestId: typeof requestId === "string" ? requestId : undefined,
                 problem,
                 modelA: selectedModelA,
                 modelB: selectedModelB,

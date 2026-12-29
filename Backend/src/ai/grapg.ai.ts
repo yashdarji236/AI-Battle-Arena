@@ -27,7 +27,7 @@ function getModelInstance(modelId: string) {
             return cohereModel;
         case 'groq':
         case 'llama':
-            return groqModel;
+            return groqModel; 
         case 'deepseek':
             return deepseekModel;
         case 'claude':

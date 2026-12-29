@@ -2,6 +2,7 @@ import mongoose, { Schema, Document } from 'mongoose';
 
 export interface IMessage {
   role: string;
+  requestId?: string;
   content?: string;
   problem?: string;
   modelA?: string;
@@ -29,6 +30,7 @@ export interface IChat extends Document {
 }
 
 const MessageSchema = new Schema({
+  requestId: String,
   role: { type: String, required: true },
   content: { type: String },
   problem: { type: String },
