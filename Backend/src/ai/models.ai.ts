@@ -12,7 +12,7 @@ export const geminiModel = new ChatGoogle({
 
 export const mistralModel = new ChatMistralAI({
     model: "mistral-small-latest",
-    apiKey: config.MistralAI_API_KEY || config.GOOGLE_API_KEY,
+    apiKey: config.MistralAI_API_KEY || "not-configured",
 });
 
 export const cohereModel = new ChatCohere({

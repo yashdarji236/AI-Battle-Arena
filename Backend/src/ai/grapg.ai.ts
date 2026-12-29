@@ -2,7 +2,8 @@ import { StateGraph, StateSchema, START, END, type GraphNode } from "@langchain/
 import { geminiModel, mistralModel, cohereModel, groqModel, deepseekModel, claudeModel, gptModel } from "./models.ai.js";
 import { createAgent, HumanMessage, providerStrategy } from "langchain";
 import z from "zod";
-import { answerWithFallback } from "./fallback.js";
+import config from "../config/config.js";
+import { answerWithFallback, askFlashDirect } from "./fallback.js";
 
 const state = new StateSchema({
     problem: z.string().default(""),
@@ -53,12 +54,17 @@ const getTextContent = (res: any): string => {
 };
 
 const solutionNode: GraphNode<typeof state> = async (state) => {
-    const invoke = async (id: string) =>
-        getTextContent(await getModelInstance(id).invoke(state.problem));
+    const invoke = async (id: string) => {
+        if (id === "mistral" && !config.MistralAI_API_KEY) {
+            throw new Error("Mistral is not configured");
+        }
+        return getTextContent(await getModelInstance(id).invoke(state.problem));
+    };
+    const retryFlash = () => askFlashDirect(state.problem, config.GOOGLE_API_KEY);
 
     const [a, b] = await Promise.all([
-        answerWithFallback(state.modelA, invoke),
-        answerWithFallback(state.modelB, invoke)
+        answerWithFallback(state.modelA, invoke, retryFlash),
+        answerWithFallback(state.modelB, invoke, retryFlash)
     ]);
 
     return {
