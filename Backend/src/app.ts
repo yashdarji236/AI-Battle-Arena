@@ -186,6 +186,7 @@ app.get("/api/stats", async (req, res) => {
                     if (msg.role === "assistant" && msg.modelA && msg.modelB && !msg.isError) {
                         const mA = msg.modelA;
                         const mB = msg.modelB;
+                        if (mA === mB || msg.judgeWinner === "unscored") return;
                         if (!modelStats[mA]) modelStats[mA] = { wins: 0, losses: 0, draws: 0 };
                         if (!modelStats[mB]) modelStats[mB] = { wins: 0, losses: 0, draws: 0 };
 
@@ -229,14 +230,14 @@ app.post("/api/chat", async (req, res) => {
         // Determine initial judge winner
         const s1Score = result.judge?.solution_1_score ?? 0;
         const s2Score = result.judge?.solution_2_score ?? 0;
-        let judgeWinner = "draw";
+        let judgeWinner = result.failedA || result.failedB ? "unscored" : "draw";
         if (s1Score > s2Score) judgeWinner = "A";
         else if (s2Score > s1Score) judgeWinner = "B";
 
         const responsePayload = {
             ...result,
-            modelA: selectedModelA,
-            modelB: selectedModelB,
+            modelA: result.modelA,
+            modelB: result.modelB,
             judgeWinner
         };
 
@@ -249,8 +250,8 @@ app.post("/api/chat", async (req, res) => {
                 role: "assistant",
                 requestId: typeof requestId === "string" ? requestId : undefined,
                 problem,
-                modelA: selectedModelA,
-                modelB: selectedModelB,
+                modelA: result.modelA,
+                modelB: result.modelB,
                 solution_1: result.solution_1,
                 solution_2: result.solution_2,
                 judgeWinner,
