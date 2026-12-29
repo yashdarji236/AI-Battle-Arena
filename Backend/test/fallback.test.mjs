@@ -76,16 +76,18 @@ test('model alias missing uses a pinned Flash version', async t => {
         ? Response.json({}, {status: 404})
         : Response.json({candidates:[{content:{parts:[{text:'ok'}]}}]}));
     assert.equal(await askFlashDirect('Hi', 'test'), 'ok');
-    assert.match(fetch.mock.calls[1].arguments[0], /gemini-3.5-flash/);
+    assert.match(fetch.mock.calls[1].arguments[0], /gemini-3.6-flash/);
 });
 
-test('temporary outage recovers after backoff', async t => {
-    let calls = 0;
-    t.mock.method(globalThis, 'fetch', async () => ++calls === 1
+test('503 retries the identical prompt on another Flash model', async t => {
+    const fetch = t.mock.method(globalThis, 'fetch', async url => url.includes('flash-latest')
         ? Response.json({}, {status:503})
         : Response.json({candidates:[{content:{parts:[{text:'recovered'}]}}]}));
     assert.equal(await askFlashDirect('hello', 'test'), 'recovered');
-    assert.equal(calls, 2);
+    assert.equal(fetch.mock.callCount(), 2);
+    const [first, next] = fetch.mock.calls;
+    assert.match(next.arguments[0], /gemini-3\.6-flash:generateContent$/);
+    assert.equal(first.arguments[1].body, next.arguments[1].body);
 });
 
 test('no key means no network call by default', async t => {
@@ -108,5 +110,22 @@ test('explicit alternative Flash route uses its own key and original question', 
 test('blocked content is never forwarded', async t => {
     const fetch = t.mock.method(globalThis, 'fetch', async () => Response.json({promptFeedback:{blockReason:'SAFETY'}}));
     await assert.rejects(askFlashDirect('hello','primary',undefined,'secondary'), /declined/);
+    assert.equal(fetch.mock.callCount(), 1);
+});
+
+test('two 503s stop after two attempts and preserve the other model', async t => {
+    const fetch = t.mock.method(globalThis, 'fetch', async () => Response.json({}, {status:503}));
+    const run = id => answerWithFallback(id, async () => 'original', () => askFlashDirect('hi','test','gemini-3.6-flash'));
+    const [a,b] = await Promise.all([run('gemini'),run('cohere')]);
+    assert.equal(a.failed, true);
+    assert.equal(b.text, 'original');
+    assert.equal(fetch.mock.callCount(), 2);
+    assert.match(fetch.mock.calls[1].arguments[0], /gemini-3\.7-flash:/);
+});
+
+test('a long 503 Retry-After avoids an early second call', async t => {
+    const fetch = t.mock.method(globalThis, 'fetch', async () =>
+        Response.json({}, {status:503, headers:{'Retry-After':'60'}}));
+    await assert.rejects(askFlashDirect('hi', 'test'), /temporarily/);
     assert.equal(fetch.mock.callCount(), 1);
 });

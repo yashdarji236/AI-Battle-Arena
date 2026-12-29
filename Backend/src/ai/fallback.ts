@@ -52,6 +52,8 @@ export async function askFlashDirect(question: string, key?: string,
     let reason: keyof typeof messages = apiKey ? "temporary" : "missing";
     if (!/^gemini-[a-z0-9.-]*flash[a-z0-9.-]*$/.test(model)) throw new FlashError("model");
 
+    const backup = ["gemini-3.5-flash", "gemini-3.6-flash"].includes(model)
+        ? "gemini-3.7-flash" : "gemini-3.6-flash";
     for (let attempt = 0; apiKey && attempt < 2; attempt++) {
         try {
             const response = await fetch(
@@ -88,11 +90,23 @@ export async function askFlashDirect(question: string, key?: string,
                 }
                 if (status === 404) {
                     reason = "model";
-                    if (!attempt && model === "gemini-flash-latest") {
-                        model = "gemini-3.5-flash";
+                    if (!attempt) {
+                        model = backup;
                         continue;
                     }
                     break;
+                }
+                if (status === 503 && !attempt) {
+                    reason = "temporary";
+                    const retry = response.headers.get("Retry-After");
+                    const delay = retry && !/^\d+$/.test(retry)
+                        ? Date.parse(retry) - Date.now() : Number(retry) * 1000;
+                    if (delay > 5000) break;
+                    model = backup;
+                    console.warn("Retrying with", model);
+                    const wait = Math.max(1000, delay || 0) + Math.random() * 300;
+                    await new Promise(resolve => setTimeout(resolve, wait));
+                    continue;
                 }
                 if (status === 429) {
                     reason = "quota";
