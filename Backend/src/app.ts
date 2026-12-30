@@ -243,6 +243,8 @@ app.post("/api/chat", async (req, res) => {
 
         const responsePayload = {
             ...result,
+            selectedModelA,
+            selectedModelB,
             isError: result.failedA && result.failedB,
             content: result.failedA && result.failedB ? result.solution_1 : undefined,
             modelA: result.modelA,
@@ -261,6 +263,8 @@ app.post("/api/chat", async (req, res) => {
                 content: responsePayload.content,
                 requestId: typeof requestId === "string" ? requestId : undefined,
                 problem,
+                selectedModelA,
+                selectedModelB,
                 modelA: result.modelA,
                 modelB: result.modelB,
                 solution_1: result.solution_1,

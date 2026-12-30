@@ -402,6 +402,26 @@ const renderModelAvatar = (modelId) => {
   );
 };
 
+function AssistantIdentity({ side, selected, actual }) {
+  const label = getModelInfo(selected).label;
+  return (
+    <div className="flex min-w-0 items-center gap-2.5">
+      {renderModelAvatar(selected)}
+      <div className="min-w-0">
+        <h4 className="font-space font-bold text-text-main text-xs">Assistant {side}</h4>
+        <span className="font-mono text-[9px] uppercase text-text-muted tracking-wider">{label}</span>
+        {actual && actual !== selected && (
+          <details className="mt-1 text-[10px] leading-4">
+            <summary className="cursor-pointer text-warm-accent hover:underline"
+              title={`Answered by ${getModelInfo(actual).label}`}>Fallback used</summary>
+            <span className="text-text-muted">Answered by {getModelInfo(actual).label}</span>
+          </details>
+        )}
+      </div>
+    </div>
+  );
+}
+
 const renderLargeModelAvatar = (modelId) => {
   const { bgGradient } = getModelAvatarConfig(modelId);
   return (
@@ -782,7 +802,7 @@ export default function Arena({ onBackToHome }) {
 
     // Trigger loader phases
     setLoading(true);
-    let partial = { chatId, A: { model: modelA }, B: { model: modelB } };
+    let partial = { chatId, selected: { A: modelA, B: modelB }, A: { model: modelA }, B: { model: modelB } };
     setProgress(partial);
 
     try {
@@ -798,15 +818,17 @@ export default function Arena({ onBackToHome }) {
 
       const s1Score = data.judge?.solution_1_score ?? 0;
       const s2Score = data.judge?.solution_2_score ?? 0;
-      const selectedModelA = data.modelA || modelA;
-      const selectedModelB = data.modelB || modelB;
+      const actualModelA = data.modelA || modelA;
+      const actualModelB = data.modelB || modelB;
       const initialJudgeWinner = data.judgeWinner === 'unscored' ? 'unscored' : s1Score > s2Score ? 'A' : s2Score > s1Score ? 'B' : 'draw';
 
       const assistantMsg = {
         role: 'assistant',
         problem: data.problem || prompt,
-        modelA: selectedModelA,
-        modelB: selectedModelB,
+        selectedModelA: data.selectedModelA || modelA,
+        selectedModelB: data.selectedModelB || modelB,
+        modelA: actualModelA,
+        modelB: actualModelB,
         solution_1: data.solution_1 || "No solution generated.",
         solution_2: data.solution_2 || "No solution generated.",
         judgeWinner: initialJudgeWinner,
@@ -825,15 +847,16 @@ export default function Arena({ onBackToHome }) {
 
       try {
         if (initialJudgeWinner === 'unscored') return;
-        if (initialJudgeWinner === 'B') recordBattleResult(selectedModelB, selectedModelA);
-        else recordBattleResult(selectedModelA, selectedModelB, initialJudgeWinner === 'draw');
+        if (initialJudgeWinner === 'B') recordBattleResult(actualModelB, actualModelA);
+        else recordBattleResult(actualModelA, actualModelB, initialJudgeWinner === 'draw');
       } catch (error) {
         console.warn('Could not update leaderboard:', error);
       }
     } catch (error) {
       if (controller.signal.aborted) return;
       const errorMsg = partial.A.text || partial.B.text ? {
-        role: 'assistant', problem: prompt, modelA: partial.A.model, modelB: partial.B.model,
+        role: 'assistant', problem: prompt, selectedModelA: modelA, selectedModelB: modelB,
+        modelA: partial.A.text ? partial.A.model : modelA, modelB: partial.B.text ? partial.B.model : modelB,
         solution_1: partial.A.text || 'No reply received.',
         solution_2: partial.B.text || 'No reply received.',
         judgeWinner: 'unscored',
@@ -1225,13 +1248,9 @@ export default function Arena({ onBackToHome }) {
                             )}
 
                             <div className="flex justify-between items-center mb-4 pb-2 border-b border-border-subtle">
-                              <div className="flex items-center gap-2.5">
-                                {renderModelAvatar(msg.modelA || 'mistral')}
-                                <div>
-                                  <h4 className="font-space font-bold text-text-main text-xs">Assistant A</h4>
-                                  <span className="font-mono text-[8px] uppercase text-text-muted tracking-wider">{getModelInfo(msg.modelA || 'mistral').label}</span>
-                                </div>
-                              </div>
+                              <AssistantIdentity side="A"
+                                selected={msg.selectedModelA || msg.modelA || 'mistral'}
+                                actual={msg.modelA} />
 
                               <div className="flex items-center gap-1.5">
                                 {/* Copy */}
@@ -1274,13 +1293,9 @@ export default function Arena({ onBackToHome }) {
                             )}
 
                             <div className="flex justify-between items-center mb-4 pb-2 border-b border-border-subtle">
-                              <div className="flex items-center gap-2.5">
-                                {renderModelAvatar(msg.modelB || 'cohere')}
-                                <div>
-                                  <h4 className="font-space font-bold text-text-main text-xs">Assistant B</h4>
-                                  <span className="font-mono text-[8px] uppercase text-text-muted tracking-wider">{getModelInfo(msg.modelB || 'cohere').label}</span>
-                                </div>
-                              </div>
+                              <AssistantIdentity side="B"
+                                selected={msg.selectedModelB || msg.modelB || 'cohere'}
+                                actual={msg.modelB} />
 
                               <div className="flex items-center gap-1.5">
                                 {/* Copy */}
@@ -1545,7 +1560,9 @@ export default function Arena({ onBackToHome }) {
                 const { model, text } = progress[side];
                 return (
                   <section key={side} className="min-w-0 rounded-2xl border border-border-subtle bg-bg-card p-5">
-                    <h3 className="font-mono text-xs text-warm-accent mb-3">{getModelInfo(model).label}</h3>
+                    <div className="mb-3">
+                      <AssistantIdentity side={side} selected={progress.selected[side]} actual={text ? model : null} />
+                    </div>
                     {text ? <div className="text-sm text-text-main whitespace-pre-wrap break-words">{text}</div>
                       : <p className="animate-pulse text-sm text-text-muted">Waiting for a reply…</p>}
                   </section>

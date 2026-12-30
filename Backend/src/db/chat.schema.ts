@@ -5,6 +5,8 @@ export interface IMessage {
   requestId?: string;
   content?: string;
   problem?: string;
+  selectedModelA?: string;
+  selectedModelB?: string;
   modelA?: string;
   modelB?: string;
   solution_1?: string;
@@ -35,6 +37,8 @@ const MessageSchema = new Schema({
   role: { type: String, required: true },
   content: { type: String },
   problem: { type: String },
+  selectedModelA: String,
+  selectedModelB: String,
   modelA: { type: String },
   modelB: { type: String },
   solution_1: { type: String },

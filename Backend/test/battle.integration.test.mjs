@@ -35,6 +35,12 @@ test('POST /api/chat through Express, graph, persistence and response', async t 
         assert.equal(res.status, 200);
         const data = await res.json();
         const saved = create.mock.calls.at(-1).arguments[0].messages[1];
+        assert.equal(data.selectedModelA, 'mistral');
+        assert.equal(data.selectedModelB, modelB);
+        const stored = new ChatModel({messages:[saved]}).toObject().messages[0];
+        assert.equal(stored.selectedModelA, data.selectedModelA);
+        assert.equal(stored.selectedModelB, data.selectedModelB);
+        assert.equal(stored.modelB, data.modelB);
         assert.equal(saved.modelA, data.modelA);
         assert.equal(saved.solution_1, data.solution_1);
         assert.equal(saved.requestId, 'req');
