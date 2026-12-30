@@ -48,3 +48,20 @@ test('validation errors surface immediately', async t => {
   t.mock.method(globalThis, 'fetch', async () => Response.json({ error: 'Invalid prompt' }, { status: 400 }));
   await assert.rejects(requestBattle('', battle, new AbortController().signal), /Invalid prompt/);
 });
+
+test('a split UTF-8 answer arrives before the final verdict', async t => {
+  let stream;
+  const body = new ReadableStream({start(controller){stream = controller;}});
+  t.mock.method(globalThis, 'fetch', async () => new Response(body,{headers:{'content-type':'application/x-ndjson'}}));
+  const events = [];
+  const pending = requestBattle('',battle,new AbortController().signal,e=>events.push(e));
+  const encoder = new TextEncoder();
+  const line = encoder.encode(JSON.stringify({type:'progress',side:'B',model:'groq',text:'hello 👋'})+'\n');
+  stream.enqueue(line.slice(0,-5));
+  stream.enqueue(line.slice(-5));
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(events[0].text,'hello 👋');
+  stream.enqueue(encoder.encode(JSON.stringify({type:'done',data:result})+'\n'));
+  stream.close();
+  assert.deepEqual(await pending,result);
+});

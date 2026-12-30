@@ -3,7 +3,8 @@ import { geminiModel, mistralModel, cohereModel, groqModel, deepseekModel, claud
 import { createAgent, HumanMessage, providerStrategy } from "langchain";
 import z from "zod";
 import config from "../config/config.js";
-import { answerWithFallback, askFlashDirect } from "./fallback.js";
+import { runPair, Declined, type Update } from "./rotation.js";
+import { askFlashDirect } from "./fallback.js";
 
 const state = new StateSchema({
     problem: z.string().default(""),
@@ -44,36 +45,32 @@ function getModelInstance(modelId: string) {
     }
 }
 
-const getTextContent = (res: any): string => {
-    if (!res) return "";
-    if (typeof res.text === 'string' && res.text) return res.text;
-    if (typeof res.content === 'string' && res.content) return res.content;
-    if (Array.isArray(res.content)) {
-        return res.content.map((c: any) => typeof c === 'string' ? c : (c.text || c.content || '')).filter(Boolean).join('\n');
-    }
-    return String(res.content || res.text || '');
-};
-
-const solutionNode: GraphNode<typeof state> = async (state) => {
-    const invoke = async (id: string) => {
-        const keys: Record<string, string> = {
-            mistral: config.MistralAI_API_KEY, cohere: config.COHERE_API_KEY,
-            groq: config.GROQ_API_KEY, llama: config.GROQ_API_KEY, gpt: config.OPENROUTER_API_KEY,
-            deepseek: config.OPENROUTER_API_KEY, claude: config.OPENROUTER_API_KEY
-        };
-        if (!Object.hasOwn(keys, id) || !keys[id]) {
-            throw new Error("Model is not configured");
-        }
-        return getTextContent(await getModelInstance(id).invoke(state.problem, { signal: AbortSignal.timeout(20000) }));
+const solutionNode: GraphNode<typeof state> = async (state, runtime) => {
+    const keys: Record<string, string> = {
+        gemini: config.GOOGLE_API_KEY || (config.ROUTE_FLASH ? config.OPENROUTER_API_KEY : ""),
+        groq: config.GROQ_API_KEY, cohere: config.COHERE_API_KEY, mistral: config.MistralAI_API_KEY,
+        deepseek: config.OPENROUTER_API_KEY, gpt: config.OPENROUTER_API_KEY, claude: config.OPENROUTER_API_KEY
     };
-    const retryFlash = () => askFlashDirect(state.problem, config.GOOGLE_API_KEY,
-        config.FLASH_MODEL, config.ROUTE_FLASH ? config.OPENROUTER_API_KEY : "");
-
-    const [a, b] = await Promise.all([
-        answerWithFallback(state.modelA, invoke, retryFlash),
-        answerWithFallback(state.modelB, invoke, retryFlash)
-    ]);
-
+    const configured = Object.keys(keys).filter(id => keys[id]?.trim());
+    const invoke = async (id: string, signal: AbortSignal): Promise<string> => {
+        if (id === "gemini") return askFlashDirect(state.problem, config.GOOGLE_API_KEY,
+            config.FLASH_MODEL, config.ROUTE_FLASH ? config.OPENROUTER_API_KEY : "", signal);
+        const res = await getModelInstance(id).invoke(state.problem, { signal });
+        const meta = res.response_metadata ?? {};
+        if (/content_filter|safety|blocked/i.test(String(meta.finish_reason ?? meta.finishReason))
+            || res.additional_kwargs?.refusal) throw new Declined();
+        if (typeof res.text === "string" && res.text.trim()) return res.text;
+        if (typeof res.content === "string") return res.content;
+        if (!Array.isArray(res.content)) return "";
+        return res.content.map((part: any) => typeof part === "string" ? part :
+            (part.type === "text" && typeof part.text === "string" ? part.text : "")).join("\n");
+    };
+    const [a, b] = await runPair(state.modelA, state.modelB, configured, invoke,
+        runtime.configurable?.onAnswer);
+    if (a.failed && b.failed) {
+        a.text = "No model returned an answer. Please try again later.";
+        b.text = "";
+    }
     return {
         modelA: a.model,
         modelB: b.model,
@@ -148,12 +145,12 @@ const graph = new StateGraph(state)
     .addEdge("judge_node", END)
     .compile();
 
-export default async function runGraph(problem: string, modelA: string, modelB: string) {
+export default async function runGraph(problem: string, modelA: string, modelB: string, onAnswer?: (update: Update) => void) {
     const result = await graph.invoke({
         problem: problem,
         modelA: modelA,
         modelB: modelB
-    });
+    }, { configurable: { onAnswer } });
 
     return result;
 }

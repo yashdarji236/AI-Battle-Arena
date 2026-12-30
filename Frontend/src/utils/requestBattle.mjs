@@ -1,5 +1,5 @@
 // Send once. Race the normal response against the persisted reply, never a second POST.
-export async function requestBattle(base, battle, signal) {
+export async function requestBattle(base, battle, signal, onProgress) {
   const requestId = crypto.randomUUID();
   const controller = new AbortController();
   const stop = () => controller.abort();
@@ -36,18 +36,22 @@ export async function requestBattle(base, battle, signal) {
       timer = setTimeout(checkSaved, 6000, resolve);
       fetch(`${base}/api/chat`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', Accept: 'application/x-ndjson' },
         body: JSON.stringify({ ...battle, requestId }),
         signal: controller.signal
       }).then(async response => {
         if (!response.ok) {
           const error = await response.json().catch(() => ({}));
-          const reason = new Error(error.details || error.error || `HTTP ${response.status}`);
+          const reason = new Error(error.error || `HTTP ${response.status}`);
           if ([502, 503, 504].includes(response.status)) throw reason;
           reject(reason);
           return;
         }
-        const data = await response.json();
+        const data = response.headers?.get('content-type')?.includes('application/x-ndjson')
+          ? await readBattle(response, update => {
+              if (!controller.signal.aborted) onProgress?.(update);
+            })
+          : await response.json();
         if (!data || (data.solution_1 == null && data.solution_2 == null)) {
           throw new Error('Incomplete battle response');
         }
@@ -59,5 +63,29 @@ export async function requestBattle(base, battle, signal) {
     clearTimeout(timer);
     signal.removeEventListener('abort', stop);
     stop();
+  }
+}
+
+// Lines may cross network chunks, including inside a multibyte character.
+async function readBattle(response, report) {
+  const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+  let buffer = '';
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      buffer += value ?? '';
+      const lines = buffer.split('\n');
+      buffer = done ? '' : lines.pop();
+      for (const line of lines) {
+        if (!line.trim()) continue;
+        const event = JSON.parse(line);
+        if (event.type === 'progress') report(event);
+        if (event.type === 'done') return event.data;
+        if (event.type === 'error') throw new Error('Battle interrupted.');
+      }
+      if (done) throw new Error('Connection closed before the final result.');
+    }
+  } finally {
+    reader.releaseLock();
   }
 }

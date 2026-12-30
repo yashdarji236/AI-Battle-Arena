@@ -5,7 +5,7 @@ import mongoose from 'mongoose';
 
 test('POST /api/chat through Express, graph, persistence and response', async t => {
     Object.assign(process.env, { GOOGLE_API_KEY: '', GEMINI_API_KEY: ' test-only ',
-        MISTRAL_API_KEY: 'test', COHERE_API_KEY: 'test', ENABLE_OPENROUTER_FLASH: 'false', GEMINI_FLASH_MODEL: 'gemini-flash-latest' });
+        GROQ_API_KEY: '', OPENROUTER_API_KEY: '', OPENROUTER_API: '', MONGO_URL: '', MISTRAL_API_KEY: 'test', COHERE_API_KEY: 'test', ENABLE_OPENROUTER_FLASH: 'false', GEMINI_FLASH_MODEL: 'gemini-flash-latest' });
     const { default: app } = await import('../src/app.ts');
     const { ChatModel } = await import('../src/db/chat.schema.ts');
     const { mistralModel, cohereModel, geminiModel } = await import('../src/ai/models.ai.ts');
@@ -47,15 +47,31 @@ test('POST /api/chat through Express, graph, persistence and response', async t 
     flash.mock.resetCalls();
     working.mock.resetCalls();
     const pair = await send('gemini');
-    assert.equal(pair.solution_1, 'recovered');
+    assert.equal(pair.solution_1, 'original');
+    assert.equal(pair.modelA, 'cohere');
     assert.equal(pair.solution_2, 'recovered');
     assert.equal(pair.judgeWinner, 'unscored');
-    assert.equal(flash.mock.callCount(), 2);
+    assert.equal(flash.mock.callCount(), 1);
+    working.mock.resetCalls();
     status = 403;
     const partial = await send('cohere');
     assert.equal(partial.failedA, true);
-    assert.match(partial.solution_1, /access/);
+    assert.doesNotMatch(partial.solution_1, /access|403/);
     assert.equal(partial.solution_2, 'original');
     assert.equal(partial.judgeWinner, 'unscored');
     assert.equal(working.mock.callCount(), 1);
+
+    const streamed = await request('http://127.0.0.1:' + server.address().port + '/api/chat', {
+        method: 'POST', headers: {'Content-Type':'application/json',Accept:'application/x-ndjson'},
+        body: JSON.stringify({problem:'hello',modelA:'gemini',modelB:'mistral',requestId:'req'})
+    });
+    const events = (await streamed.text()).trim().split('\n').map(line => JSON.parse(line));
+    assert.ok(events.some(e => e.type === 'progress' && e.text === 'original'));
+    assert.equal(events.at(-1).type, 'done');
+    assert.equal(events.filter(e => e.type === 'done').length, 1);
+    working.mock.mockImplementation(async () => ({ content: ' ' }));
+    const exhausted = await send('cohere');
+    assert.equal(exhausted.isError,true);
+    assert.match(exhausted.content, /No model/);
+    assert.equal(exhausted.judgeWinner,'unscored');
 });

@@ -1,3 +1,4 @@
+import { Declined } from "./rotation.js";
 const messages = {
     missing: "The Gemini API key is missing on the server.",
     access: "Google rejected the Gemini credentials or project access.",
@@ -45,10 +46,13 @@ type Candidate = {
 };
 
 export async function askFlashDirect(question: string, key?: string,
-    model = "gemini-flash-latest", routerKey = ""): Promise<string> {
+    model = "gemini-flash-latest", routerKey = "", parent?: AbortSignal): Promise<string> {
     const apiKey = key?.trim();
     const deadline = Date.now() + 45000;
-    const timeout = () => AbortSignal.timeout(Math.max(1, Math.min(15000, deadline - Date.now())));
+    const timeout = () => {
+        const limit = AbortSignal.timeout(Math.max(1, Math.min(15000, deadline - Date.now())));
+        return parent ? AbortSignal.any([parent, limit]) : limit;
+    };
     let reason: keyof typeof messages = apiKey ? "temporary" : "missing";
     if (!/^gemini-[a-z0-9.-]*flash[a-z0-9.-]*$/.test(model)) throw new FlashError("model");
 
@@ -75,7 +79,7 @@ export async function askFlashDirect(question: string, key?: string,
                 const candidate = data?.candidates?.[0];
                 if (data?.promptFeedback?.blockReason ||
                     ["SAFETY", "BLOCKLIST", "PROHIBITED_CONTENT", "RECITATION", "SPII", "IMAGE_SAFETY"].includes(candidate?.finishReason ?? "")) {
-                    throw new FlashError("blocked");
+                    throw new Declined(messages.blocked);
                 }
                 const answer = candidate?.content?.parts?.filter(p => !p.thought && typeof p.text === "string")
                     .map(p => p.text).join("").trim();
@@ -120,14 +124,14 @@ export async function askFlashDirect(question: string, key?: string,
                 else throw new FlashError("request");
             }
         } catch (error) {
-            if (error instanceof FlashError) throw error;
+            if (parent?.aborted || error instanceof Declined || error instanceof FlashError) throw error;
             reason = "temporary";
         }
         if (!attempt) await new Promise(resolve => setTimeout(resolve, 1000 + Math.random() * 300));
     }
 
     // Only route prompts through OpenRouter when the operator explicitly enables it.
-    if (routerKey && reason !== "empty") {
+    if (!parent?.aborted && routerKey && reason !== "empty") {
         try {
             const response = await fetch("https://openrouter.ai/api/v1/chat/completions", {
                 method: "POST", signal: timeout(),

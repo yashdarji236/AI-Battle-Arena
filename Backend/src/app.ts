@@ -224,8 +224,15 @@ app.post("/api/chat", async (req, res) => {
         const selectedModelA = modelA || "mistral";
         const selectedModelB = modelB || "cohere";
 
-        console.log(`Starting AI Battle between ${selectedModelA} and ${selectedModelB} for query: "${problem}"`);
-        const result = await runGraph(problem, selectedModelA, selectedModelB);
+        const stream = req.get("Accept") === "application/x-ndjson";
+        if (stream) {
+            res.set({ "Content-Type": "application/x-ndjson", "Cache-Control": "no-store, no-transform",
+                "X-Accel-Buffering": "no" });
+            res.flushHeaders();
+        }
+        const result = await runGraph(problem, selectedModelA, selectedModelB, stream ? update => {
+            if (!res.destroyed) res.write(JSON.stringify({ type: "progress", ...update }) + "\n");
+        } : undefined);
 
         // Determine initial judge winner
         const s1Score = result.judge?.solution_1_score ?? 0;
@@ -236,6 +243,8 @@ app.post("/api/chat", async (req, res) => {
 
         const responsePayload = {
             ...result,
+            isError: result.failedA && result.failedB,
+            content: result.failedA && result.failedB ? result.solution_1 : undefined,
             modelA: result.modelA,
             modelB: result.modelB,
             judgeWinner
@@ -248,6 +257,8 @@ app.post("/api/chat", async (req, res) => {
             const userMsg = { role: "user", content: problem, timestamp: new Date() };
             const assistantMsg = {
                 role: "assistant",
+                isError: responsePayload.isError,
+                content: responsePayload.content,
                 requestId: typeof requestId === "string" ? requestId : undefined,
                 problem,
                 modelA: result.modelA,
@@ -281,16 +292,13 @@ app.post("/api/chat", async (req, res) => {
             console.error("❌ Error persisting chat history in MongoDB:", dbErr);
         }
 
-        res.json({
-            ...responsePayload,
-            chatId: targetChatId
-        });
-    } catch (error: any) {
-        console.error("Error executing battle graph:", error);
-        res.status(500).json({
-            error: "Internal Server Error",
-            details: error.message || error
-        });
+        const payload = { ...responsePayload, chatId: targetChatId };
+        if (stream) res.end(JSON.stringify({ type: "done", data: payload }) + "\n");
+        else res.json(payload);
+    } catch {
+        if (res.headersSent) {
+            res.end(JSON.stringify({ type: "error" }) + "\n");
+        } else res.status(500).json({ error: "Unable to complete this battle." });
     }
 });
 

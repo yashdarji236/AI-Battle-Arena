@@ -301,11 +301,11 @@ const parseMarkdown = (text) => {
 
 const availableModels = [
   { id: 'gemini', label: 'Gemini Flash', provider: 'Google', elo: '2,250', winrate: '84.5%', param: 'LATEST' },
-  { id: 'mistral', label: 'Mistral Medium', provider: 'Mistral', elo: '2,140', winrate: '78.2%', param: '70B PARAM' },
+  { id: 'mistral', label: 'Mistral Small', provider: 'Mistral', elo: '2,140', winrate: '78.2%', param: 'LATEST' },
   { id: 'cohere', label: 'Cohere Command', provider: 'Cohere', elo: '2,010', winrate: '71.5%', param: 'PROPRIETARY' },
-  { id: 'groq', label: 'Llama 3.3', provider: 'Meta', elo: '2,190', winrate: '80.5%', param: '70B PARAM' },
+  { id: 'groq', label: 'GPT-OSS 120B', provider: 'Groq', elo: '2,190', winrate: '80.5%', param: '120B PARAM' },
   { id: 'deepseek', label: 'DeepSeek Chat', provider: 'DeepSeek', elo: '2,220', winrate: '82.1%', param: 'LATEST' },
-  { id: 'claude', label: 'Claude 3 Haiku', provider: 'Anthropic', elo: '2,150', winrate: '79.2%', param: 'LIGHTWEIGHT' },
+  { id: 'claude', label: 'Claude 3.5 Haiku', provider: 'Anthropic', elo: '2,150', winrate: '79.2%', param: 'LIGHTWEIGHT' },
   { id: 'gpt', label: 'GPT-4o Mini', provider: 'OpenAI', elo: '2,080', winrate: '75.2%', param: 'LIGHTWEIGHT' }
 ];
 
@@ -516,7 +516,7 @@ export default function Arena({ onBackToHome }) {
 
   const [inputText, setInputText] = useState('');
   const [loading, setLoading] = useState(false);
-  const [loadingPhase, setLoadingPhase] = useState('idle');
+  const [progress, setProgress] = useState(null);
   const [expandedReasoning, setExpandedReasoning] = useState(true);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [toast, setToast] = useState(null);
@@ -782,22 +782,19 @@ export default function Arena({ onBackToHome }) {
 
     // Trigger loader phases
     setLoading(true);
-    setLoadingPhase('sending');
-
-    // Simulated progress indicators for immersive feel
-    const phaseTimer1 = setTimeout(() => setLoadingPhase('models'), 1000);
-    const phaseTimer2 = setTimeout(() => setLoadingPhase('judging'), 4000);
+    let partial = { chatId, A: { model: modelA }, B: { model: modelB } };
+    setProgress(partial);
 
     try {
       const data = await requestBattle(API_BASE_URL, {
         problem: prompt, modelA, modelB, chatId
-      }, controller.signal);
+      }, controller.signal, event => {
+        if (controller.signal.aborted || !['A', 'B'].includes(event.side)) return;
+        partial = { ...partial, [event.side]: event };
+        setProgress(partial);
+      });
       if (controller.signal.aborted) return;
-
-      // Clear timers and finalize
-      clearTimeout(phaseTimer1);
-      clearTimeout(phaseTimer2);
-      setLoadingPhase('final');
+      if (data.isError) throw new Error('No model returned an answer.');
 
       const s1Score = data.judge?.solution_1_score ?? 0;
       const s2Score = data.judge?.solution_2_score ?? 0;
@@ -834,25 +831,27 @@ export default function Arena({ onBackToHome }) {
       }
     } catch (error) {
       if (controller.signal.aborted) return;
-      console.error("Battle failed:", error);
-      clearTimeout(phaseTimer1);
-      clearTimeout(phaseTimer2);
-
-      const errorMsg = {
-        role: 'assistant',
-        isError: true,
-        content: `Combat interrupted. System Error: ${error.message || 'Failed to contact models. Please verify the backend is running.'}`
+      const errorMsg = partial.A.text || partial.B.text ? {
+        role: 'assistant', problem: prompt, modelA: partial.A.model, modelB: partial.B.model,
+        solution_1: partial.A.text || 'No reply received.',
+        solution_2: partial.B.text || 'No reply received.',
+        judgeWinner: 'unscored',
+        judge: { solution_1_score: 0, solution_2_score: 0,
+          solution_1_reasoing: 'The connection ended before scoring finished.' }
+      } : {
+        role: 'assistant', isError: true,
+        content: error.message === 'No model returned an answer.'
+          ? 'No model returned an answer. Please try again later.'
+          : 'The connection was interrupted. Please try again.'
       };
 
       setHistory(prev => prev.map(chat => chat.id === chatId
         ? { ...chat, messages: [...chat.messages, errorMsg] }
         : chat));
     } finally {
-      clearTimeout(phaseTimer1);
-      clearTimeout(phaseTimer2);
       pendingBattle.current = null;
       setLoading(false);
-      setLoadingPhase('idle');
+      setProgress(null);
     }
   };
 
@@ -1180,7 +1179,7 @@ export default function Arena({ onBackToHome }) {
                       </div>
                       <div className="max-w-2xl bg-red-950/10 border border-red-500/20 rounded-2xl rounded-tl-none px-5 py-3 relative z-10">
                         <span className="font-mono text-[9px] uppercase tracking-wider text-red-400 block mb-1">
-                          SYSTEM ANOMALY
+                          Reply unavailable
                         </span>
                         <p className="text-sm text-red-200 font-mono leading-relaxed">
                           {msg.content}
@@ -1536,62 +1535,21 @@ export default function Arena({ onBackToHome }) {
             </div>
           )}
 
-          {/* --- IMMERSIVE CONSOLE LOADING STATE --- */}
-          {loading && (
-            <div className="max-w-4xl mx-auto claude-card border-warm-accent-border rounded-2xl p-5 shadow-md relative overflow-hidden bg-bg-card">
-
-              <div className="flex items-center justify-between pb-3 border-b border-border-subtle mb-4">
-                <div className="flex items-center gap-2">
-                  <span className="w-2 h-2 rounded-full bg-warm-accent animate-pulse"></span>
-                  <h4 className="font-mono text-[10px] uppercase tracking-wider text-warm-accent">
-                    Battle Dispatch Console
-                  </h4>
-                </div>
-                <span className="font-mono text-[9px] text-text-muted">PIPELINE ESTABLISHED</span>
-              </div>
-
-              {/* Console Logs mimicking real stages */}
-              <div className="font-mono text-xs space-y-2 text-text-muted">
-                <div className="flex gap-2">
-                  <span className="text-warm-accent">&gt;</span>
-                  <span className="text-text-main">SYS_CMD: Initiating dual LLM endpoint query...</span>
-                </div>
-
-                {/* Stage 1: Sending request to Express */}
-                <div className="flex gap-2 items-center">
-                  <span className={`${loadingPhase === 'sending' || loadingPhase === 'models' || loadingPhase === 'judging' ? 'text-warm-accent animate-pulse' : 'text-gray-700'}`}>
-                    {loadingPhase === 'sending' ? '⚡' : '✓'}
-                  </span>
-                  <span className={loadingPhase === 'sending' ? 'text-text-main' : 'text-text-muted'}>
-                    Contacting API route: <span className="text-warm-accent">POST /api/chat</span>
-                  </span>
-                </div>
-
-                {/* Stage 2: Models running */}
-                <div className="flex gap-2 items-center">
-                  <span className={`${loadingPhase === 'models' ? 'text-warm-accent animate-spin' : loadingPhase === 'judging' ? 'text-warm-accent' : 'text-gray-700'}`}>
-                    {loadingPhase === 'models' ? '⚙' : loadingPhase === 'judging' ? '✓' : '•'}
-                  </span>
-                  <span className={loadingPhase === 'models' ? 'text-text-main' : 'text-text-muted'}>
-                    Running parallel runs: <span className="text-warm-accent">{getModelInfo(modelA).label}</span> &amp; <span className="text-warm-accent">{getModelInfo(modelB).label}</span>
-                  </span>
-                </div>
-
-                {/* Stage 3: Judge running */}
-                <div className="flex gap-2 items-center">
-                  <span className={`${loadingPhase === 'judging' ? 'text-warm-accent animate-spin' : 'text-gray-700'}`}>
-                    {loadingPhase === 'judging' ? '⚙' : '•'}
-                  </span>
-                  <span className={loadingPhase === 'judging' ? 'text-text-main font-medium' : 'text-text-muted'}>
-                    Invoking Gemini-2.5-Flash Decision Matrix for evaluation...
-                  </span>
-                </div>
-
-                {/* Blinking Prompt Cursor */}
-                <div className="flex gap-2 pt-2 text-warm-accent font-bold animate-pulse text-xs">
-                  <span>_ RUNNING COMBAT ENGINE...</span>
-                </div>
-              </div>
+          {loading && progress && progress.chatId === currentChatId && (
+            <div aria-live="polite" className="max-w-5xl mx-auto mt-5 grid gap-4 md:grid-cols-2">
+              {['A', 'B'].map(side => {
+                const { model, text } = progress[side];
+                return (
+                  <section key={side} className="min-w-0 rounded-2xl border border-border-subtle bg-bg-card p-5">
+                    <h3 className="font-mono text-xs text-warm-accent mb-3">{getModelInfo(model).label}</h3>
+                    {text ? <div className="text-sm text-text-main whitespace-pre-wrap break-words">{text}</div>
+                      : <p className="animate-pulse text-sm text-text-muted">Waiting for a reply…</p>}
+                  </section>
+                );
+              })}
+              {progress.A.text && progress.B.text && (
+                <p className="text-sm text-text-muted">Finishing the comparison…</p>
+              )}
             </div>
           )}
 
