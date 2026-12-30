@@ -811,6 +811,7 @@ export default function Arena({ onBackToHome }) {
         solution_2: data.solution_2 || "No solution generated.",
         judgeWinner: initialJudgeWinner,
         judge: {
+          model: data.judge?.model,
           solution_1_score: s1Score,
           solution_2_score: s2Score,
           solution_1_reasoing: data.judge?.solution_1_reasoing || data.judge?.solution_1_reasoning || "No evaluation reasoning provided.",
@@ -1018,7 +1019,7 @@ export default function Arena({ onBackToHome }) {
                   ENTER THE ARENA
                 </h2>
                 <p className="text-text-muted text-sm max-w-xl mx-auto leading-relaxed">
-                  A side-by-side LLM proving ground. Prompt the models, inspect the responses, and read the Gemini judge verdict on which solution prevails.
+                  A side-by-side LLM proving ground. Prompt the models, inspect the responses, and see which model judged the answers and why.
                 </p>
               </div>
 
@@ -1430,7 +1431,10 @@ export default function Arena({ onBackToHome }) {
                               <svg xmlns="http://www.w3.org/2000/svg" className="h-3.5 w-3.5 text-warm-accent" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z" />
                               </svg>
-                              Gemini Decisional Matrix
+                              Judged by {getModelInfo(msg.judge.model || 'gemini').label}
+                              {msg.judge.model && [msg.modelA, msg.modelB].includes(msg.judge.model) && (
+                                <span className="text-warm-accent">· Also a contestant</span>
+                              )}
                             </div>
                             <h3 className="font-space font-bold text-lg text-text-main flex items-center gap-2 tracking-wide">
                               Verdict:
@@ -1548,7 +1552,7 @@ export default function Arena({ onBackToHome }) {
                 );
               })}
               {progress.A.text && progress.B.text && (
-                <p className="text-sm text-text-muted">Finishing the comparison…</p>
+                <p className="text-sm text-text-muted">Evaluating both answers…</p>
               )}
             </div>
           )}

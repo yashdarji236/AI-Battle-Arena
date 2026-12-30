@@ -8,11 +8,10 @@ test('POST /api/chat through Express, graph, persistence and response', async t 
         GROQ_API_KEY: '', OPENROUTER_API_KEY: '', OPENROUTER_API: '', MONGO_URL: '', MISTRAL_API_KEY: 'test', COHERE_API_KEY: 'test', ENABLE_OPENROUTER_FLASH: 'false', GEMINI_FLASH_MODEL: 'gemini-flash-latest' });
     const { default: app } = await import('../src/app.ts');
     const { ChatModel } = await import('../src/db/chat.schema.ts');
-    const { mistralModel, cohereModel, geminiModel } = await import('../src/ai/models.ai.ts');
+    const { mistralModel, cohereModel } = await import('../src/ai/models.ai.ts');
     t.mock.method(mongoose, 'connect', async () => mongoose);
     t.mock.method(ChatModel, 'findOne', async () => null);
     const create = t.mock.method(ChatModel, 'create', async doc => doc);
-    t.mock.method(geminiModel, "bindTools", () => { throw new Error("judge offline"); });
     t.mock.method(mistralModel, 'invoke', async () => { throw new Error('402'); });
     const working = t.mock.method(cohereModel, 'invoke', async () => ({ content: 'original' }));
     const server = app.listen(0, '127.0.0.1');
@@ -23,7 +22,9 @@ test('POST /api/chat through Express, graph, persistence and response', async t 
     const flash = t.mock.method(globalThis, 'fetch', async (url, options) => {
         if (typeof url !== 'string' || !url.endsWith('flash-latest:generateContent')) throw new Error('judge offline');
         assert.equal(options.headers['x-goog-api-key'], 'test-only');
-        assert.equal(JSON.parse(options.body).contents[0].parts[0].text, 'hello');
+        if (JSON.parse(options.body).contents[0].parts[0].text !== 'hello') {
+            return Response.json({}, { status: 403 });
+        }
         return Response.json({ candidates: [{ content: { parts: [{text: 'recovered'}] } }] }, { status });
     });
     const send = async modelB => {
@@ -51,7 +52,23 @@ test('POST /api/chat through Express, graph, persistence and response', async t 
     assert.equal(pair.modelA, 'cohere');
     assert.equal(pair.solution_2, 'recovered');
     assert.equal(pair.judgeWinner, 'unscored');
-    assert.equal(flash.mock.callCount(), 1);
+    assert.equal(flash.mock.callCount(), 2);
+    working.mock.mockImplementation(async prompt => {
+        if (prompt === 'hello') return {content:'original'};
+        const input = JSON.parse(prompt.split('\n').at(-1));
+        return {content: JSON.stringify({
+            first:input.first === 'original' ? 9 : 5,
+            second:input.second === 'original' ? 9 : 5,
+            firstReason:'First explanation',secondReason:'Second explanation'
+        })};
+    });
+    const scored = await send('cohere');
+    assert.equal(scored.judge.model,'cohere');
+    assert.equal(scored.judgeWinner,'B');
+    assert.equal(scored.solution_1,'recovered');
+    assert.equal(scored.solution_2,'original');
+    const doc = new ChatModel(create.mock.calls.at(-1).arguments[0]);
+    assert.equal(doc.toObject().messages[1].judge.model,'cohere');
     working.mock.resetCalls();
     status = 403;
     const partial = await send('cohere');

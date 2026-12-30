@@ -1,6 +1,6 @@
 import { StateGraph, StateSchema, START, END, type GraphNode } from "@langchain/langgraph";
 import { geminiModel, mistralModel, cohereModel, groqModel, deepseekModel, claudeModel, gptModel } from "./models.ai.js";
-import { createAgent, HumanMessage, providerStrategy } from "langchain";
+import { judgeBattle } from "./judge.js";
 import z from "zod";
 import config from "../config/config.js";
 import { runPair, Declined, type Update } from "./rotation.js";
@@ -15,7 +15,9 @@ const state = new StateSchema({
     unscored: z.boolean().default(false),
     failedA: z.boolean().default(false),
     failedB: z.boolean().default(false),
+    attempted: z.array(z.string()).default([]),
     judge: z.object({
+        model: z.string().optional(),
         solution_1_score: z.number().default(0),
         solution_2_score: z.number().default(0),
         solution_1_reasoing: z.string().default(""),
@@ -45,33 +47,43 @@ function getModelInstance(modelId: string) {
     }
 }
 
-const solutionNode: GraphNode<typeof state> = async (state, runtime) => {
+function configuredModels() {
     const keys: Record<string, string> = {
         gemini: config.GOOGLE_API_KEY || (config.ROUTE_FLASH ? config.OPENROUTER_API_KEY : ""),
         groq: config.GROQ_API_KEY, cohere: config.COHERE_API_KEY, mistral: config.MistralAI_API_KEY,
         deepseek: config.OPENROUTER_API_KEY, gpt: config.OPENROUTER_API_KEY, claude: config.OPENROUTER_API_KEY
     };
-    const configured = Object.keys(keys).filter(id => keys[id]?.trim());
-    const invoke = async (id: string, signal: AbortSignal): Promise<string> => {
-        if (id === "gemini") return askFlashDirect(state.problem, config.GOOGLE_API_KEY,
-            config.FLASH_MODEL, config.ROUTE_FLASH ? config.OPENROUTER_API_KEY : "", signal);
-        const res = await getModelInstance(id).invoke(state.problem, { signal });
-        const meta = res.response_metadata ?? {};
-        if (/content_filter|safety|blocked/i.test(String(meta.finish_reason ?? meta.finishReason))
-            || res.additional_kwargs?.refusal) throw new Declined();
-        if (typeof res.text === "string" && res.text.trim()) return res.text;
-        if (typeof res.content === "string") return res.content;
-        if (!Array.isArray(res.content)) return "";
-        return res.content.map((part: any) => typeof part === "string" ? part :
-            (part.type === "text" && typeof part.text === "string" ? part.text : "")).join("\n");
+    return Object.keys(keys).filter(id => keys[id]?.trim());
+}
+
+async function invokeModel(id: string, prompt: string, signal: AbortSignal): Promise<string> {
+    if (id === "gemini") return askFlashDirect(prompt, config.GOOGLE_API_KEY,
+        config.FLASH_MODEL, config.ROUTE_FLASH ? config.OPENROUTER_API_KEY : "", signal);
+    const res = await getModelInstance(id).invoke(prompt, { signal });
+    const meta = res.response_metadata ?? {};
+    if (/content_filter|safety|blocked/i.test(String(meta.finish_reason ?? meta.finishReason))
+        || res.additional_kwargs?.refusal) throw new Declined();
+    if (typeof res.text === "string" && res.text.trim()) return res.text;
+    if (typeof res.content === "string") return res.content;
+    if (!Array.isArray(res.content)) return "";
+    return res.content.map((part: any) => typeof part === "string" ? part :
+        (part.type === "text" && typeof part.text === "string" ? part.text : "")).join("\n");
+}
+
+const solutionNode: GraphNode<typeof state> = async (state, runtime) => {
+    const attempted: string[] = [];
+    const invoke = (id: string, signal: AbortSignal) => {
+        attempted.push(id);
+        return invokeModel(id, state.problem, signal);
     };
-    const [a, b] = await runPair(state.modelA, state.modelB, configured, invoke,
+    const [a, b] = await runPair(state.modelA, state.modelB, configuredModels(), invoke,
         runtime.configurable?.onAnswer);
     if (a.failed && b.failed) {
         a.text = "No model returned an answer. Please try again later.";
         b.text = "";
     }
     return {
+        attempted,
         modelA: a.model,
         modelB: b.model,
         solution_1: a.text,
@@ -82,7 +94,7 @@ const solutionNode: GraphNode<typeof state> = async (state, runtime) => {
 };
 
 const judgeNode: GraphNode<typeof state> = async (state) => {
-    const { problem, solution_1, solution_2, modelA, modelB } = state;
+    const { modelA, modelB } = state;
     const skip = (reason: string) => {
         return { unscored: true, judge: {
             solution_1_score: 0, solution_2_score: 0,
@@ -91,50 +103,8 @@ const judgeNode: GraphNode<typeof state> = async (state) => {
     }
     if (state.failedA || state.failedB) return skip("One response is missing.");
     if (modelA === modelB) return skip("Both responses came from the same model.");
-    if (!config.GOOGLE_API_KEY) return skip("Judge unavailable.");
-    try {
-        const judge = createAgent({
-            model: geminiModel,
-            responseFormat: providerStrategy(z.object({
-                solution_1_score: z.number().min(0).max(10),
-                solution_2_score: z.number().min(0).max(10),
-                solution_1_reasoing: z.string(),
-                solution_2_resoning: z.string()
-            })),
-            systemPrompt: `You are a judge tasked with evaluating two solutions generated independently.
-            Solution 1 was generated by the model: ${modelA}
-            Solution 2 was generated by the model: ${modelB}
-            Please provide a score out of 10 for each solution, along with your reasoning for the scores.
-            CRITICAL CONSTRAINT: Never award a perfect 10 out of 10 score to both solutions. Even if both solutions are exceptionally correct, differentiate them based on formatting, structure, clarity, or efficiency, or cap the scores to avoid a double 10/10.`
-        });
-
-        const judgeRes = await judge.invoke({
-            messages: [
-                new HumanMessage(`
-                    Problem: ${problem}
-                    Solution 1: ${solution_1}
-                    Solution 2: ${solution_2}
-                    Please evaluate the solutions and provide scores and reasoning.
-                    `)
-            ]
-        }, { signal: AbortSignal.timeout(20000) });
-        const { solution_1_score,
-            solution_2_score,
-            solution_1_reasoing,
-            solution_2_resoning } = judgeRes.structuredResponse;
-
-        return {
-            judge: {
-                solution_1_score,
-                solution_2_score,
-                solution_1_reasoing,
-                solution_2_resoning
-            }
-        };
-    } catch {
-        console.warn("Gemini judge unavailable. Skipping scoring.");
-        return skip("Judge unavailable.");
-    }
+    const judge = await judgeBattle(state, configuredModels(), invokeModel);
+    return judge ? { judge } : skip("No judge returned a valid verdict. Both answers are available.");
 };
 
 const graph = new StateGraph(state)
@@ -152,5 +122,6 @@ export default async function runGraph(problem: string, modelA: string, modelB: 
         modelB: modelB
     }, { configurable: { onAnswer } });
 
-    return result;
+    const { attempted: _attempted, ...publicResult } = result;
+    return publicResult;
 }

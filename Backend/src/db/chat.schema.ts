@@ -13,6 +13,7 @@ export interface IMessage {
   manualWinner?: string;
   isError?: boolean;
   judge?: {
+    model?: string;
     solution_1_score: number;
     solution_2_score: number;
     solution_1_reasoing: string;
@@ -42,6 +43,7 @@ const MessageSchema = new Schema({
   manualWinner: { type: String },
   isError: { type: Boolean, default: false },
   judge: {
+    model: String,
     solution_1_score: { type: Number, default: 0 },
     solution_2_score: { type: Number, default: 0 },
     solution_1_reasoing: { type: String, default: '' },
